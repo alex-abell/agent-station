@@ -161,6 +161,15 @@ def run_fixture() -> None:
         except sqlite3.OperationalError:
             check(True, "database handle is read-only")
 
+        roster = {row["id"]: row for row in api.list_sessions(conn, now=NOW)["sessions"]}
+        check("W7" not in roster and "W6" not in roster and "P2" in roster,
+              "all-sessions lists chats, not delegated worker sessions")
+        check(api._session_running(ended_at=None, last_activity_at=NOW - 30, started_at=50, now=NOW)
+              and not api._session_running(ended_at=None, last_activity_at=100, started_at=100, now=NOW),
+              "all-sessions status uses a fresh activity stamp, not only an open database row")
+        check(roster["P2"]["title"] == "Refactor fleet routing" and "content" not in roster["P2"],
+              "all-sessions returns metadata only, never transcript content")
+
         data = api.list_children(conn, "P2", now=NOW)
         check(data["lineage"] == ["P1", "P2"], f"lineage follows compression ({data['lineage']})")
         sizes = [len(b["workers"]) for b in data["batches"]]

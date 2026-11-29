@@ -3,6 +3,12 @@
 All notable changes to Agent Station. The top `## <version>` heading is checked against
 `plugin.yaml` and `dashboard/manifest.json` by `tests/release_gate.py`; bump all three together.
 
+## 3.2.0 — 2026-11-29
+
+- Added an **All sessions** view with plain-language working/standing-by status, ordered working chats first, and an Open chat action.
+- Added a read-only session roster route that derives activity from Hermes' last activity stamps, excludes internal delegated workers and tool sessions, and returns metadata only.
+- Kept worker, command, file and replay detail scoped to the focused chat.
+
 ## 3.1.1 — 2026-11-13
 
 - The web dashboard (`hermes dashboard`, `hermes serve`) no longer lists an "Agent Station" tab.

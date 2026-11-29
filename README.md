@@ -1,10 +1,12 @@
 # Agent Station
 
-A Hermes Desktop plugin that shows what the AI in your focused chat is doing. One page shows the main
-agent and the subagents it started (`delegate_task`), drawn live as a wireframe space station: what
-each one works on, the files it changed, its answer and its cost. A Commands tab lists the chat's
-background shell commands, and a Replay tab steps through every file edit the AI made after each of
-your requests. A status-bar chip shows the running batch's progress while the page is closed.
+A Hermes Desktop plugin that shows what Hermes is doing. The **This chat** page shows the main agent
+and the subagents it started (`delegate_task`), drawn live as a wireframe space station: what each one
+works on, the files it changed, its answer and its cost. The **All sessions** page gives a plain-English
+roster of every chat Hermes knows about, with working chats first and a button to open any chat. A
+Commands tab lists the focused chat's background shell commands, and a Replay tab steps through every
+file edit the AI made after each of your requests. A status-bar chip shows the running batch's progress
+while the page is closed.
 Everything is read-only.
 
 ## Screenshots
@@ -84,8 +86,9 @@ screenshots (English remains the default). Chinese screenshots are saved under `
   or a file write ever appears.
 - **Local only.** The page talks only to your own Hermes. It makes no other network calls and sends
   no telemetry.
-- **One chat at a time.** The page reads one chat at a time; a request for a worker, command or
-  edit that belongs to another chat is refused (403).
+- **Focused detail, broad status.** Worker, command and file details remain limited to the focused chat;
+  a request for another chat's detail is refused (403). The All sessions page reads only the host's
+  session list and live busy map, and does not fetch another chat's messages or files.
 
 ## Troubleshooting
 
