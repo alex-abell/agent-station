@@ -1,7 +1,9 @@
 # Agent Station — notes
 
-Read-only desktop page for the focused chat: the main agent and its `delegate_task` subagents, that
-chat's background shell commands (`terminal(background=true)`) and a Replay of its file edits.
+Read-only desktop page with a focused-chat detail view and an all-sessions status view. The detail view
+shows the main agent and its `delegate_task` subagents, that chat's background shell commands
+(`terminal(background=true)`) and a Replay of its file edits. All sessions lists every chat Hermes knows
+about in plain language, with working chats first, and opens a selected chat in the host.
 Sidebar entry "Agent Station" → route `/agent-station`. The plugin's earlier name and the move from
 it are in `CHANGELOG.md` (3.0.0) and the README.
 
@@ -65,6 +67,7 @@ it are in `CHANGELOG.md` (3.0.0) and the README.
 ## Data
 | What | Source |
 |---|---|
+| All sessions | host `session.list` snapshot, merged with the desktop's `busyBySession` map; this is metadata only |
 | Watched chat | the app's focused chat (`focusedStoredSessionId` / `focusedSessionId`) — see below |
 | Live workers | gateway events `subagent.spawn_requested/start/progress/tool/complete`, filtered to the focused runtime session id; reconciled every 3 s by `subagent.list({session_id})` — see "Live reconciliation" |
 | Earlier batches | `GET /api/plugins/agent-station/children?session_id=<stored id>` — `dashboard/plugin_api.py` |

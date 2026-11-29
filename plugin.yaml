@@ -1,12 +1,12 @@
 name: agent-station
 label: Agent Station
-version: 3.1.1
+version: 3.2.0
 description: >-
-  Agent Station — read-only desktop page for the focused chat: the main agent and its
-  delegate_task subagents (what each works on, its files, answer and cost, earlier runs in a
-  picker), the chat's background shell commands (running and finished, with exit code and
-  output tail), and a Replay of the file edits made after each request; plus a status-bar
-  progress chip (and pet line) for the running batch.
+  Agent Station — read-only desktop pages for all chats: a plain-language all-sessions roster plus
+  focused-chat detail for the main agent and its delegate_task subagents (what each works on, its
+  files, answer and cost, earlier runs in a picker), the chat's background shell commands (running
+  and finished, with exit code and output tail), and a Replay of the file edits made after each of
+  your requests; plus a status-bar chip (and pet line) for the running batch.
 author: Muhammed Enes Alpler
 license: MIT
 requires_hermes: ">=0.21.7"

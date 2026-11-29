@@ -119,7 +119,7 @@ const BUNDLES = {
         untitled: id => `Chat …${id}`
       },
       tabs: {
-        label: 'Sections', agents: 'Agents', commands: 'Commands', replay: 'Replay',
+        label: 'Sections', agents: 'This chat', all: 'All sessions', commands: 'Commands', replay: 'Replay',
         running: n => `${n} command${n === 1 ? '' : 's'} running`
       },
       retry: 'Try again',
@@ -159,6 +159,18 @@ const BUNDLES = {
       agents: 'Agents of this run',
       noSubagents: 'Subagents appear here when the main agent hands work off to a helper.',
       main: { name: 'Main agent', tag: 'main' },
+      allSessions: {
+        title: 'All sessions',
+        intro: 'A simple view of every chat Hermes knows about. Working chats are listed first.',
+        summary: (working, other) => `${working} working now · ${other} standing by`,
+        working: 'Working now',
+        idle: 'Standing by',
+        unknown: 'Active chat',
+        open: 'Open chat',
+        empty: 'Nothing is working right now.',
+        error: 'Could not read the session list',
+        updated: 'Updates every few seconds'
+      },
       st: {
         running: 'working', completed: 'done', failed: 'failed', stopped: 'stopped', queued: 'waiting', idle: 'idle',
         waitingOn: n => `waiting on ${n}`
@@ -441,7 +453,7 @@ BUNDLES.zh = {
     title: '智能体空间站',
     terminalTitle: '智能体空间站',
     chat: { untitled: id => `对话 …${id}` },
-    tabs: { label: '页面', agents: '智能体', commands: '后台命令', replay: '修改回放', running: n => `${n} 条命令运行中` },
+    tabs: { label: '页面', agents: '当前对话', all: '所有对话', commands: '后台命令', replay: '修改回放', running: n => `${n} 条命令运行中` },
     retry: '重试', refresh: '刷新', nothingToCopy: '内容为空，无法复制', copying: '正在复制…',
     copied: '已复制', copyFailed: '复制失败', countFailed: '未知：无法读取数据来源',
     loading: '正在读取此对话…', allFailed: '暂时无法读取任何数据。',
@@ -463,6 +475,12 @@ BUNDLES.zh = {
       leg: (n, word) => `${n} ${word}`, label: (done, total) => `${total} 个子智能体中已有 ${done} 个完成`
     },
     agents: '本次运行的智能体', noSubagents: '主智能体分派任务后，子智能体会显示在这里。',
+    allSessions: {
+      title: '所有对话', intro: '这里显示 Hermes 知道的每个对话；正在工作的对话排在最前面。',
+      summary: (working, other) => `${working} 个正在工作 · ${other} 个待命`,
+      working: '正在工作', idle: '待命', unknown: '活动对话', open: '打开对话',
+      empty: '现在没有对话在工作。', error: '无法读取对话列表', updated: '每几秒更新一次'
+    },
     main: { name: '主智能体', tag: '主控' },
     st: {
       running: '工作中', completed: '已完成', failed: '失败', stopped: '已停止', queued: '等待中', idle: '空闲',
@@ -1239,6 +1257,111 @@ function useLive(runtimeId, onBatchEnded) {
 
   // A finished batch stays listed (its merge node reads "results returned") until history has it.
   return { batches, error, retry }
+}
+
+/** IDs that may refer to the same chat in the gateway's stored-session row. */
+function sessionIds(row) {
+  return [...new Set([
+    row?.id, row?.session_id, row?.stored_id, row?.runtime_id, row?.resolved_id
+  ].filter(Boolean).map(String))]
+}
+
+/** Merge the gateway snapshot with the desktop's live busy map without losing a running chat. */
+export function allSessionRows(sessions, busyBySession) {
+  const rows = []
+  const seen = new Set()
+  for (const source of Array.isArray(sessions) ? sessions : []) {
+    const ids = sessionIds(source)
+    const id = String(source.stored_id || source.id || source.session_id || source.runtime_id || source.resolved_id || '')
+    if (!id || ids.some(key => seen.has(key))) continue
+    ids.forEach(key => seen.add(key))
+    rows.push({
+      ...source,
+      id,
+      title: source.title || source.name || source.label || '',
+      running: source.running === true || ids.some(key => Boolean(busyBySession?.[key])),
+      lastActive: source.last_active_at || source.last_active || source.updated_at || 0
+    })
+  }
+  for (const [runtimeId, busy] of Object.entries(busyBySession || {})) {
+    if (!busy || seen.has(String(runtimeId))) continue
+    seen.add(String(runtimeId))
+    rows.push({ id: String(runtimeId), title: '', running: true, lastActive: 0, synthetic: true })
+  }
+  return rows.sort((a, b) => Number(b.running) - Number(a.running)
+    || String(b.lastActive).localeCompare(String(a.lastActive)))
+}
+
+function useAllSessions(enabled) {
+  const [data, setData] = useState({ sessions: [], loading: false, error: null })
+  const poll = useCallback(async () => {
+    try {
+      const result = await ctxRef.rest('/sessions')
+      const sessions = Array.isArray(result) ? result : result?.sessions || result?.rows || []
+      setData({ sessions, loading: false, error: null })
+    } catch (err) {
+      setData(prev => ({ ...prev, loading: false, error: String(err?.message || err) }))
+    }
+  }, [])
+  useEffect(() => {
+    if (!enabled) return undefined
+    let alive = true
+    setData(prev => ({ ...prev, loading: !prev.sessions.length }))
+    const tick = () => {
+      if (!alive) return
+      void poll().finally(() => {
+        if (alive) timer = ctxRef.setTimeout(tick, POLL_MS)
+      })
+    }
+    let timer = ctxRef.setTimeout(tick, 0)
+    return () => {
+      alive = false
+      timer()
+    }
+  }, [enabled, poll])
+  return { ...data, retry: poll }
+}
+
+function AllSessions({ t, sessions, busyBy, loading, error, onRetry }) {
+  const rows = allSessionRows(sessions, busyBy)
+  const working = rows.filter(row => row.running).length
+  const label = row => row.title || t('sw.allSessions.unknown')
+  const status = row => row.running
+    ? [t('sw.allSessions.working'), row.activity].filter(Boolean).join(' · ')
+    : t('sw.allSessions.idle')
+  return jsxs('section', {
+    className: 'sw-all', role: 'tabpanel', id: 'sw-tab-all', 'aria-labelledby': 'sw-tabb-all',
+    children: [
+      jsx('h3', { className: 'sw-all-title', children: t('sw.allSessions.title') }, 'title'),
+      jsx('p', { className: 'sw-all-intro', children: t('sw.allSessions.intro') }, 'intro'),
+      loading && !rows.length ? jsx('p', { className: 'sw-all-note', role: 'status', children: t('sw.loading') }, 'loading') : null,
+      error ? jsxs('div', { className: 'sw-all-error', role: 'alert', children: [
+        jsx('span', { children: `${t('sw.allSessions.error')}: ${error}` }, 'error'),
+        jsx('button', { type: 'button', className: 'sw-ib is-text is-pri', onClick: onRetry, 'aria-label': t('sw.retry'), children: t('sw.retry') }, 'retry')
+      ] }, 'failure') : null,
+      rows.length
+        ? jsxs('div', { className: 'sw-all-list', children: [
+          jsx('p', { className: 'sw-all-summary', children: t('sw.allSessions.summary', working, rows.length - working) }, 'summary'),
+          rows.map(row => jsx('div', {
+            className: 'sw-all-row', 'data-session-id': row.id,
+            children: [
+              jsx('span', { className: `sw-all-dot${row.running ? ' is-working' : ''}`, 'aria-hidden': 'true' }, 'dot'),
+              jsxs('div', { className: 'sw-all-copy', children: [
+                jsx('strong', { children: label(row) }, 'name'),
+                jsx('span', { children: status(row) }, 'status')
+              ] }, 'copy'),
+              jsx('button', {
+                type: 'button', className: 'sw-ib is-text is-pri sw-all-open',
+                onClick: () => host.openSession(row.id).catch(err => console.warn(`[${ID}] openSession failed`, err)),
+                children: t('sw.allSessions.open'), 'aria-label': `${t('sw.allSessions.open')}: ${label(row)}`
+              }, 'open')
+            ]
+          }, row.id))
+        ] }, 'list')
+        : (!loading ? jsx('p', { className: 'sw-all-empty', children: t('sw.allSessions.empty') }, 'empty') : null),
+      jsx('p', { className: 'sw-all-note', children: t('sw.allSessions.updated') }, 'updated')
+    ]
+  })
 }
 
 // ── pieces ───────────────────────────────────────────────────────────────────
@@ -3937,6 +4060,7 @@ export function Page() {
   const busyBy = useValue(host.state.busyBySession || NO_ATOM)
   const history = useHistory(storedId)
   const [tab, setTab] = useState('agents')
+  const allSessions = useAllSessions(tab === 'all')
   const [selected, setSelected] = useState(MAIN)
   const selectedRef = useRef(selected)
   selectedRef.current = selected
@@ -4069,14 +4193,16 @@ export function Page() {
     files.error ? t('sw.err.item', t('sw.err.files'), files.error) : null,
     tab === 'replay' && replay.error ? t('sw.err.item', t('sw.err.replay'), replay.error) : null
   ].filter(Boolean)
-  const refreshAll = () => { history.reload(); procs.reload(); files.reload(); replay.reload(); live.retry() }
+  const refreshAll = () => { history.reload(); procs.reload(); files.reload(); replay.reload(); live.retry(); allSessions.retry() }
   const chatName = storedId ? history.data?.title || t('sw.chat.untitled', String(storedId).slice(-6)) : ''
   const noChat = !storedId && !runtimeId
   const loading = !noChat && history.loading && !history.data && !live.batches.length
   const nothing = !isLive && !past.length && history.error && procs.error && (files.error || !files.data?.files?.length)
 
   let body
-  if (noChat) {
+  if (tab === 'all') {
+    body = jsx(AllSessions, { t, sessions: allSessions.sessions, busyBy, loading: allSessions.loading, error: allSessions.error, onRetry: allSessions.retry })
+  } else if (noChat) {
     body = jsxs('div', { className: 'sw-hint', children: [jsx('b', { children: t('sw.noChat.title') }, 't'), jsx('span', { children: t('sw.noChat.body') }, 'b'), jsx('span', { className: 'sw-cur', 'aria-hidden': 'true' }, 'c')] })
   } else if (loading) {
     body = jsxs('div', {
@@ -4125,7 +4251,7 @@ export function Page() {
 
   const tabs = noChat || loading ? null : jsxs('div', {
     className: 'sw-tabs', role: 'tablist', 'aria-label': t('sw.tabs.label'),
-    children: ['agents', 'commands', 'replay'].map(id => jsxs('button', {
+    children: ['agents', 'all', 'commands', 'replay'].map(id => jsxs('button', {
       type: 'button', role: 'tab', id: `sw-tabb-${id}`, className: 'sw-tab', 'data-tab': id, 'aria-selected': tab === id,
       'aria-controls': `sw-tab-${id}`, onClick: () => setTab(id),
       children: [
@@ -4515,6 +4641,24 @@ const CSS = `${TM_PALETTE}
 .sw-page[data-theme=terminal] .sw-tab::before{counter-increment:sw-tab;content:"0" counter(sw-tab);color:var(--dim)}
 .sw-page[data-theme=terminal] .sw-tab[aria-selected=true]{color:var(--tm-hi)}
 .sw-page[data-theme=terminal] .sw-tab[aria-selected=true]::before{color:var(--a)}
+/* all sessions */
+.sw-all{max-width:760px;padding:10px 0 30px}
+.sw-all-title{margin:0 0 4px;font:600 16px var(--mono);color:var(--ink)}
+.sw-all-intro,.sw-all-note,.sw-all-summary{margin:0;color:var(--dim);line-height:1.5}
+.sw-all-summary{padding:12px 0 6px;font:12px var(--mono);color:var(--a)}
+.sw-all-list{display:grid;gap:7px;margin-top:6px}
+.sw-all-row{display:flex;align-items:center;gap:10px;min-height:52px;padding:9px 11px;border:1px solid var(--line);background:var(--tile)}
+.sw-all-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--idle)}
+.sw-all-dot.is-working{background:var(--run);box-shadow:0 0 0 3px color-mix(in srgb,var(--run) 18%,transparent)}
+.sw-all-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}
+.sw-all-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-weight:600}
+.sw-all-copy span{font:11.5px var(--mono);color:var(--dim)}
+.sw-all-open{flex:none}
+.sw-all-empty,.sw-all-error{margin:16px 0;padding:12px;border:1px solid var(--line);color:var(--dim)}
+.sw-all-error{display:flex;align-items:center;gap:12px;border-color:var(--bad)}
+.sw-all-error span{flex:1;min-width:0}
+.sw-all-note{margin-top:12px;font-size:11.5px}
+
 .sw-page[data-theme=terminal] .sw-tabn{background:none;color:var(--run)}
 .sw-page[data-theme=terminal] .sw-tabn::before{content:"("}
 .sw-page[data-theme=terminal] .sw-tabn::after{content:")"}

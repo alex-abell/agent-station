@@ -14,6 +14,7 @@ conversation's compression chain — the same ownership rule Hermes applies when
 receipt (tools/process_registry_results.py::_owns_result).
 
 Routes (mounted at /api/plugins/agent-station/):
+  GET /sessions -> every stored user chat's title and current plain-language activity status
   GET /children?session_id=<id>  -> workers delegated from that conversation, grouped into
                                     batches (children started within BATCH_GAP_S of each other);
                                     each worker carries Hermes' own cost record (see _cost)
@@ -102,6 +103,44 @@ def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def _session_running(*, ended_at, last_activity_at, started_at, now: float) -> bool:
+    last = max(value for value in (last_activity_at, started_at) if value is not None)
+    return ended_at is None and now - last <= STALE_S
+
+
+def list_sessions(conn: sqlite3.Connection, *, now: float | None = None) -> dict:
+    """List user-chat metadata and derive a conservative working flag from Hermes' activity stamps."""
+    now = time.time() if now is None else now
+    try:
+        columns = {row[1] for row in conn.execute("pragma table_info(sessions)").fetchall()}
+        description = ", last_activity_description" if "last_activity_description" in columns else ""
+        model_config = ", model_config" if "model_config" in columns else ""
+        source = ", source" if "source" in columns else ""
+        rows = conn.execute(
+            f"select id, title, started_at, ended_at, last_activity_at{description}{model_config}{source} "
+            "from sessions order by coalesce(last_activity_at, started_at) desc limit 400"
+        ).fetchall()
+    except (sqlite3.DatabaseError, TypeError, ValueError) as exc:
+        raise _unreadable("sessions", exc) from exc
+    sessions = []
+    for row in rows:
+        # Delegated workers and tool sessions are internal activity, not chats the user can open.
+        if ("model_config" in columns and _delegate_from(row["model_config"])) or (
+                "source" in columns and row["source"] == "tool"):
+            continue
+        sessions.append({
+            "id": row["id"], "session_id": row["id"], "resolved_id": row["id"],
+            "title": row["title"] or "", "running": _session_running(
+                ended_at=row["ended_at"], last_activity_at=row["last_activity_at"],
+                started_at=row["started_at"], now=now),
+            "activity": row["last_activity_description"] if description else "",
+            "last_active": max(value for value in (row["last_activity_at"], row["started_at"]) if value is not None)
+        })
+        if len(sessions) >= 200:
+            break
+    return {"sessions": sessions}
 
 
 def _unreadable(what: str, exc: Exception) -> HTTPException:
@@ -974,6 +1013,12 @@ def read_replay_step(conn: sqlite3.Connection, session_id: str, step_id: str) ->
             if s["id"] == step_id:
                 return {"id": step_id, "lines": s["lines"], "cut": s["cut"]}
     raise HTTPException(status_code=403, detail="edit belongs to another conversation")
+
+
+@router.get("/sessions")
+def sessions() -> dict:
+    with closing(_connect()) as conn:
+        return list_sessions(conn)
 
 
 @router.get("/children")

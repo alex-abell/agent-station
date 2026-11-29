@@ -78,7 +78,7 @@ import { jsx } from 'react/jsx-runtime'
 
 export const calls = { request: [], opened: [], navigated: [] }
 export const STATUSBAR_AREAS = { left: 'statusBar.left', right: 'statusBar.right' }
-export const state = { listFails: false, listGone: false, list: {}, listHold: null }
+export const state = { listFails: false, listGone: false, list: {}, sessions: [], listHold: null }
 
 function atom(v) {
   const subs = new Set()
@@ -115,6 +115,7 @@ export const host = {
     if (state.listHold) await state.listHold
     if (state.listGone) throw Object.assign(new Error('session not found or not owned by this transport'), { code: 4001 })
     if (state.listFails) throw new Error('gateway down')
+    if (method === 'session.list') return { sessions: state.sessions }
     return { subagents: state.list[params.session_id] || [] }
   },
   openSession: async sid => { calls.opened.push(sid) },
@@ -275,6 +276,7 @@ const ctx = {
   },
   rest: async path => {
     rest.push(path)
+    if (path.startsWith('/sessions')) return { sessions: stub.state.sessions }
     if (path.startsWith('/children')) {
       if (holds.children) await holds.children
       if (historyFails) throw new Error('backend 503')
@@ -1776,6 +1778,29 @@ mod.default.register(quietCtx({ storage: undefined }))
     'no clipping or overlap: a callout value and a duration never shrink, the FILES legend wraps whole, a part header line gives way, DETAIL tiles go two across when narrow')
 }
 // A mounted page follows the host language; dynamic strings and errors keep their arguments.
+// All sessions: a plain-language roster must show working chats first, preserve a busy chat
+// missing from the latest snapshot, and open the stored id when a row is selected.
+{
+  stub.locale.set('en')
+  stub.atoms.busyBySession.set({ 'rt-1': true, 'rt-hidden': true })
+  stub.state.sessions.push(
+    { id: 'st-2', session_id: 'rt-2', resolved_id: 'rt-2', title: 'Finished planning', running: false },
+    { id: 'st-1', session_id: 'rt-1', resolved_id: 'rt-1', title: 'Refactor fleet routing', running: false }
+  )
+  const { el, r } = await mountFresh()
+  await act(async () => el.querySelector('#sw-tabb-all').click())
+  await tick(20)
+  check(el.querySelector('#sw-tab-all') && el.querySelector('.sw-all-summary')?.textContent.includes('2 working now'),
+    `All sessions has a plain-language summary (${el.querySelector('.sw-all-summary')?.textContent})`)
+  check([...el.querySelectorAll('.sw-all-row')].map(row => row.dataset.sessionId).join() === 'st-1,rt-hidden,st-2',
+    `working chats come first, including one missing from the list (${[...el.querySelectorAll('.sw-all-row')].map(row => row.dataset.sessionId)})`)
+  check(el.querySelector('.sw-all-row[data-session-id="st-1"]')?.textContent.includes('Working now')
+    && el.querySelector('.sw-all-row[data-session-id="st-2"]')?.textContent.includes('Standing by'),
+    'each chat gets a human-readable status')
+  await act(async () => el.querySelector('.sw-all-row[data-session-id="st-1"] .sw-all-open').click())
+  check(stub.calls.opened.at(-1) === 'st-1', `opening a row uses the stored chat id (${stub.calls.opened.at(-1)})`)
+  await act(async () => r.unmount())
+}
 {
   const navs = new Map()
   let localeChanged
@@ -1791,7 +1816,7 @@ mod.default.register(quietCtx({ storage: undefined }))
   await act(async () => { stub.locale.set('zh'); localeChanged() })
   await tick(20)
   check(navs.get('nav').data.label === '智能体空间站' && navs.size === 3, 'Chinese sidebar updates without duplicate registrations')
-  check(el.querySelector('#sw-tabb-agents')?.textContent.includes('智能体') && el.textContent.includes('主智能体'), 'mounted Agents page switches to Chinese')
+  check(el.querySelector('#sw-tabb-agents')?.textContent.includes('当前对话') && el.textContent.includes('主智能体'), 'mounted Agents page switches to Chinese')
   await act(async () => el.querySelector('#sw-tabb-commands').click())
   await tick(20)
   check(el.querySelector('#sw-tab-commands') && el.textContent.includes('后台命令'), 'Chinese Commands tab renders')
